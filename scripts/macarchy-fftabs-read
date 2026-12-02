@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""macarchy-fftabs-read: print the open Firefox tabs (title, url, icon file) as JSON."""
+import base64, glob, hashlib, json, os, shutil, sqlite3, sys, tempfile, time
+from urllib.parse import unquote_to_bytes, urlsplit
+
+CACHE = os.path.expanduser("~/.cache/macarchy-fftabs")
+ICONS = CACHE + "/icons"
+INDEX = CACHE + "/index.json"
+MISS_RETRY = 300
+
+
+def session_file():
+    c = glob.glob(os.path.expanduser("~/.config/mozilla/**/sessionstore-backups/recovery.jsonlz4"), recursive=True) + \
+        glob.glob(os.path.expanduser("~/.mozilla/**/sessionstore-backups/recovery.jsonlz4"), recursive=True)
+    return max(c, key=os.path.getmtime) if c else None
+
+
+def lz4_block(src):
+    out = bytearray(); i = 0; n = len(src)
+    while i < n:
+        t = src[i]; i += 1
+        l = t >> 4
+        if l == 15:
+            while True:
+                b = src[i]; i += 1; l += b
+                if b != 255:
+                    break
+        out += src[i:i + l]; i += l
+        if i >= n:
+            break
+        off = src[i] | (src[i + 1] << 8); i += 2
+        m = t & 15
+        if m == 15:
+            while True:
+                b = src[i]; i += 1; m += b
+                if b != 255:
+                    break
+        m += 4
+        st = len(out) - off
+        pat = bytes(out[st:])
+        out += (pat * (m // off + 1))[:m]
+    return bytes(out)
+
+
+def save_icon(data):
+    h = hashlib.sha1(data).hexdigest()[:16]
+    p = os.path.join(ICONS, h + ".png")
+    if not os.path.exists(p):
+        os.makedirs(ICONS, exist_ok=True)
+        with open(p + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(p + ".tmp", p)
+    return p
+
+
+def from_data_uri(u):
+    try:
+        head, _, body = u.partition(",")
+        return base64.b64decode(body) if ";base64" in head else unquote_to_bytes(body)
+    except Exception:
+        return None
+
+
+class Fav:
+    def __init__(self, prof):
+        self.prof, self.db, self.tmp = prof, None, None
+
+    def get(self, url):
+        if self.db is None:
+            self.tmp = tempfile.mkdtemp()
+            src = os.path.join(self.prof, "favicons.sqlite")
+            for ext in ("", "-wal"):
+                try:
+                    shutil.copy(src + ext, os.path.join(self.tmp, "f.sqlite" + ext))
+                except FileNotFoundError:
+                    pass
+            self.db = sqlite3.connect(os.path.join(self.tmp, "f.sqlite"))
+        u = urlsplit(url)
+        base = ("select i.data from moz_icons i join moz_icons_to_pages ip on ip.icon_id=i.id "
+                "join moz_pages_w_icons p on p.id=ip.page_id where p.page_url %s ? and i.data is not null "
+                "order by i.width desc limit 1")
+        for op, pat in (("=", url), ("like", "%s://%s/%%" % (u.scheme, u.netloc))):
+            r = self.db.execute(base % op, (pat,)).fetchone()
+            if r:
+                return r[0]
+        return None
+
+    def close(self):
+        if self.tmp:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def main():
+    sf = session_file()
+    if not sf:
+        print(json.dumps({"mtime": 0, "selected": 0, "tabs": []}))
+        return
+    mtime = os.path.getmtime(sf)
+    data = open(sf, "rb").read()
+    js = json.loads(lz4_block(data[12:])) if data[:8] == b"mozLz40\0" else {}
+    wins = js.get("windows") or []
+    w = wins[min(len(wins), max(1, js.get("selectedWindow") or 1)) - 1] if wins else {}
+    try:
+        index = json.load(open(INDEX))
+    except Exception:
+        index = {}
+    fav = Fav(os.path.dirname(os.path.dirname(sf)))
+    now = time.time()
+    tabs, sel, dirty = [], 0, False
+    for ti, t in enumerate(w.get("tabs") or []):
+        if t.get("hidden"):
+            continue
+        ents = t.get("entries") or []
+        e = ents[min(len(ents), max(1, t.get("index", len(ents)))) - 1] if ents else {}
+        url = e.get("url") or ""
+        icon, img = None, t.get("image") or ""
+        if img.startswith("data:image/"):
+            d = from_data_uri(img)
+            icon = save_icon(d) if d else None
+        elif url.startswith(("http://", "https://")):
+            host = urlsplit(url).netloc
+            ent = index.get(host)
+            if ent and ent.get("p") and os.path.exists(ent["p"]):
+                icon = ent["p"]
+            elif not ent or now - ent.get("t", 0) > MISS_RETRY or ent.get("p"):
+                try:
+                    d = fav.get(url)
+                except Exception:
+                    d = None
+                icon = save_icon(d) if d else None
+                index[host] = {"p": icon or "", "t": now}
+                dirty = True
+        if w.get("selected") == ti + 1:
+            sel = len(tabs) + 1
+        tabs.append({"title": (e.get("title") or url)[:80], "url": url[:200], "icon": icon,
+                     "pinned": bool(t.get("pinned"))})
+    fav.close()
+    if dirty:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(INDEX + ".tmp", "w") as f:
+            json.dump(index, f)
+        os.replace(INDEX + ".tmp", INDEX)
+    print(json.dumps({"mtime": mtime, "selected": sel, "tabs": tabs}))
+
+
+try:
+    main()
+except Exception as ex:
+    print(json.dumps({"error": repr(ex)}))
+    sys.exit(1)
