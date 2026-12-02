@@ -43,6 +43,12 @@ MONITOR = [
 STATUS = ["omarchy-shell", "media", "status"]
 _RE_PCT = re.compile(r"(\d+)%")
 
+# Now Playing without the Omarchy shell: one playerctl call, fields joined by a symbol that
+# is not whitespace (str.strip() would eat \x1f) and cannot appear in a title.
+_SEP = "\u241f"
+PLAYERCTL_STATUS = ["playerctl", "-a", "metadata", "--format",
+                    _SEP.join(["{{status}}", "{{playerName}}", "{{artist}}", "{{title}}", "{{mpris:artUrl}}"])]
+
 
 def fingerprint(line):
     """What in this signal could change the bar, or None if the line is unreadable.
@@ -81,6 +87,62 @@ def local_art(url):
     return path if os.path.exists(path) else None
 
 
+import time as _time
+from macarchy_touchbar.draw import Theme as _Theme
+
+
+class NowCtl(Label):
+    """Now-playing text with faint previous / play-pause / next icons behind it; each zone needs a quick double tap."""
+    WINDOW = 0.6
+    ctl = None
+
+    def __init__(self, api=None, **p):
+        super().__init__(api, **p)
+        self._arm = None            # (zone, monotonic time)
+
+    def _active(self):
+        r = self.rect
+        return bool(r is not None and r.w > 240 and self.ctl and self.ctl.state.get("hasPlayer"))
+
+    def draw(self, cr, painter):
+        r = self.rect
+        if self._active():
+            zw = r.w / 3
+            names = ("skip_previous", "pause" if self.ctl.state.get("playing") else "play_arrow", "skip_next")
+            cr.push_group()
+            for i, n in enumerate(names):
+                painter.icon(cr, n, r.x + zw * (i + 0.5), r.y + r.h / 2, size=40)
+            cr.pop_group_to_source()
+            cr.paint_with_alpha(0.22)
+        super().draw(cr, painter)
+        if self._arm and r is not None:
+            zw = r.w / 3
+            cr.set_source_rgb(*_Theme.ACCENT_RED)
+            cr.arc(r.x + zw * (self._arm[0] + 1) - 14, r.y + 12, 6, 0, 6.2832)
+            cr.fill()
+
+    def on_tap(self, x, y):
+        if not self._active():
+            return
+        r = self.rect
+        zone = min(2, max(0, int((x - r.x) // (r.w / 3))))
+        now = _time.monotonic()
+        a = self._arm
+        if a and a[0] == zone and now - a[1] <= self.WINDOW:
+            self._arm = None
+            self.invalidate()
+            self.ctl.control(zone)
+            return
+        self._arm = (zone, now)
+        self.invalidate()
+        self.api.after(self.WINDOW + 0.05, self._expire)
+
+    def _expire(self):
+        if self._arm and _time.monotonic() - self._arm[1] > self.WINDOW:
+            self._arm = None
+            self.invalidate()
+
+
 class Module:
     def setup(self, api):
         self.api = api
@@ -96,9 +158,15 @@ class Module:
         api.widget("art", self.art)
         api.widget("playpause", self.playpause)
         api.widget("volume", self.volume)
+        api.widget("extvol", self.extvol)
+        self._ext_sinks, self._extvol_want, self._extvol_busy = [], None, False
+        api.widget("seek", self.seek)
+        self._seek_len, self._seek_want, self._seek_pending = 0.0, None, False
         api.ipc("status", self.ipc_status)
         api.on_context(self.on_ctx)
         api.every(2, self.poll_volume)
+        api.every(2, self.poll_extvol)
+        api.every(1, self.poll_seek)
         # Nothing spawns synchronously: tests/test_daemon.py loads every
         # internal module against the shipped config on a runner with no
         # busctl and asserts `not host.broken`.
@@ -115,7 +183,8 @@ class Module:
         # changes per track. Label.set_text invalidates on a real change only.
         p.setdefault("stretch", 1)
         p.setdefault("align", "left")
-        w = Label(api, markup=True, _kind="now", **p)
+        w = NowCtl(api, markup=True, _kind="now", **p)
+        w.ctl = self
         self.widgets.add(w)
         api.after(0, self.apply)
         return w
@@ -136,7 +205,7 @@ class Module:
         # same action one hop shorter; it is a module widget only because the
         # icon has to show play/pause state. -q IS right here: fire-and-forget.
         w = Button(api, icon="play_arrow", icon_size=46, _kind="playpause",
-                   on_tap=lambda: api.run_detached(["omarchy-shell", "-q", "media", "playPause"]), **p)
+                   on_tap=lambda: api.run_detached(["playerctl", "-p", self.state.get("identity") or "%any", "play-pause"]), **p)
         self.widgets.add(w)
         api.after(0, self.apply)
         return w
@@ -179,14 +248,36 @@ class Module:
         self._pending = False
         if not self._awake:
             return
-        self.api.run(STATUS, on_done=self._on_status)
+        self.api.run(PLAYERCTL_STATUS, on_done=self._on_status)
 
     def _on_status(self, rc, out):
         # The shell restarts often and its IpcHandler is not a documented API:
         # a bad answer must blank the label, not break the bar.
         try:
-            self.state = json.loads(out) if (rc == 0 and out.strip()) else {}
-        except ValueError:
+            players = []
+            for line in (out or "").splitlines():
+                parts = line.split(_SEP)
+                if rc == 0 and len(parts) == 5:
+                    players.append(parts)          # status, player, artist, title, art url
+            # Several players can coexist (a browser tab, Spotify...). Plain `playerctl` picks
+            # the first one by name, so choose here: the one playing; else the one that played
+            # last; else a paused one that has an artist; else the first.
+            pick = next((p for p in players if p[0] == "Playing"), None)
+            if pick:
+                self._last_player = pick[1]
+            else:
+                last = getattr(self, "_last_player", None)
+                pick = (next((p for p in players if p[1] == last), None)
+                        or next((p for p in players if p[0] == "Paused" and p[2]), None)
+                        or (players[0] if players else None))
+            if pick:
+                status, name, artist, title, art = pick
+                self.state = {"hasPlayer": True, "hasMedia": bool(title), "playing": status == "Playing",
+                              "title": title, "artist": artist, "artUrl": art,
+                              "identity": name, "desktopEntry": name}
+            else:
+                self.state = {}
+        except Exception:
             self.state = {}
         self.apply()
 
@@ -241,7 +332,9 @@ class Module:
         # poll rather than caching once is deliberate: the answer changes when
         # playback starts or stops or headphones are plugged, and this only
         # runs while the group is open.
-        self.api.run(["omarchy-audio-output-sink"], on_done=self._on_sink)
+        # `pactl get-default-sink` names the sink that the XF86Audio keys and the Plasma
+        # volume applet move (omarchy-audio-output-sink, used before, does not exist on KDE).
+        self.api.run(["pactl", "get-default-sink"], on_done=self._on_sink)
 
     def _on_sink(self, rc, out):
         name = out.strip().split("\n")[0] if rc == 0 else ""
@@ -286,6 +379,107 @@ class Module:
             self._flush()
         self.api.run(["pactl", "set-sink-volume", self.sink, f"{round(v * 100)}%"], on_done=done)
 
+    # --- seek: where the track is, and a slider to move it -------------------
+    def seek(self, api, **p):
+        w = Slider(api, _kind="seek", on_change=self.set_seek, **p)
+        self.widgets.add(w)
+        api.after(0, self.poll_seek)
+        return w
+
+    def _seek_widgets(self):
+        return [w for w in list(self.widgets) if w.params.get("_kind") == "seek"]
+
+    def poll_seek(self):
+        ws = self._seek_widgets()
+        if not ws or not self._awake:
+            return          # no slider on the bar (group shut) or bar dark: nothing to ask
+        name = self.state.get("identity")
+        if not name:
+            for w in ws:
+                if not w.pressed:
+                    w.set_value(0)
+            return
+        # one process, two lines: position in seconds, then the track length in microseconds
+        self.api.run(["sh", "-c", 'playerctl -p "$1" position; playerctl -p "$1" metadata mpris:length', "sh", name],
+                     on_done=self._on_seek)
+
+    def _on_seek(self, rc, out):
+        lines = (out or "").strip().split("\n")
+        try:
+            pos, length = float(lines[0]), int(lines[1]) / 1e6
+        except (ValueError, IndexError):
+            return          # a player with no length (a live stream): leave the slider where it is
+        self._seek_len = length
+        v = pos / length if length > 0 else 0.0
+        for w in self._seek_widgets():
+            if not w.pressed:
+                w.set_value(v)      # a poll never fights a finger mid-drag
+
+    def set_seek(self, v):
+        # Slider emits every 33 ms while dragging: remember the latest value and send
+        # ONE playerctl once the finger is up.
+        self._seek_want = v
+        if not self._seek_pending:
+            self._seek_pending = True
+            self.api.after(0.2, self._seek_flush)
+
+    def _seek_flush(self):
+        self._seek_pending = False
+        if self._seek_want is None:
+            return
+        if any(w.pressed for w in self._seek_widgets()):
+            self._seek_pending = True
+            self.api.after(0.2, self._seek_flush)
+            return
+        v, self._seek_want = self._seek_want, None
+        name = self.state.get("identity")
+        if name and self._seek_len > 0:
+            self.api.run_detached(["playerctl", "-p", name, "position", "%.2f" % (v * self._seek_len)])
+            self.api.after(0.6, self.poll_seek)
+
+    # --- secondary audio: one slider for the monitors' HDMI/DisplayPort outputs ---
+    EXTSINKS = os.path.expanduser("~/.local/bin/macarchy-extsinks")
+
+    def extvol(self, api, **p):
+        w = Slider(api, min_icon="volume_down", max_icon="volume_up", _kind="extvol",
+                   on_change=self.set_extvol, **p)
+        self.widgets.add(w)
+        api.after(0, self.poll_extvol)
+        return w
+
+    def poll_extvol(self):
+        if not any(w.params.get("_kind") == "extvol" for w in list(self.widgets)):
+            return
+        self.api.run([self.EXTSINKS], on_done=self._on_extsinks)
+
+    def _on_extsinks(self, rc, out):
+        sinks = []
+        for line in (out or "").strip().split("\n"):
+            parts = line.split()
+            if len(parts) == 2 and parts[1].isdigit():
+                sinks.append((parts[0], int(parts[1])))
+        self._ext_sinks = [s for s, _v in sinks]
+        if sinks:
+            for w in list(self.widgets):
+                if w.params.get("_kind") == "extvol" and not w.pressed:
+                    w.set_value(min(1.0, sinks[0][1] / 100))
+        self._extvol_flush()
+
+    def set_extvol(self, v):
+        self._extvol_want = v
+        self._extvol_flush()
+
+    def _extvol_flush(self):
+        if self._extvol_busy or self._extvol_want is None or not self._ext_sinks:
+            return
+        v, self._extvol_want, self._extvol_busy = self._extvol_want, None, True
+
+        def done(rc, out):
+            self._extvol_busy = False
+            self._extvol_flush()
+        self.api.run(["sh", "-c", 'v=$1; shift; for s in "$@"; do pactl set-sink-volume "$s" "$v%"; done',
+                      "sh", str(round(v * 100))] + self._ext_sinks, on_done=done)
+
     # --- eyeless verification: `macarchy-touchbar media status` -------------------
     def ipc_status(self, *_a):
         st = self.state
@@ -298,3 +492,7 @@ class Module:
                 break
         return (f"{st.get('identity') or '?'} · {'Playing' if st.get('playing') else 'Paused'} · "
                 f"{st.get('title') or '—'} — {st.get('artist') or '—'} · vol {pct} · sink {self.sink or '—'}")
+
+    def control(self, zone):
+        who = self.state.get("identity") or "%any"
+        self.api.run_detached(["playerctl", "-p", who, ("previous", "play-pause", "next")[zone]])

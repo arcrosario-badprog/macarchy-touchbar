@@ -1,0 +1,6 @@
+#!/bin/sh
+# one line per monitor audio output (HDMI/DisplayPort): <sink name> <volume %>
+pactl list short sinks | awk '{print $2}' | grep '\.hdmi-' | while read -r s; do
+  v=$(pactl get-sink-volume "$s" | head -1 | grep -oE '[0-9]+%' | head -1 | tr -d '%')
+  echo "$s ${v:-0}"
+done
