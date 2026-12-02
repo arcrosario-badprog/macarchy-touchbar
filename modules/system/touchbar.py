@@ -22,10 +22,23 @@ def _int(path, default=0):
 
 
 class Module:
-    BAT = "/sys/class/power_supply/macsmc-battery"
+    BAT = "/sys/class/power_supply/macsmc-battery"     # Apple silicon: fallback only
+
+    @staticmethod
+    def _find_battery(default):
+        """First power supply of type Battery: BAT0 on x86 Macs, macsmc-battery on Apple silicon."""
+        root = "/sys/class/power_supply"
+        try:
+            for name in sorted(os.listdir(root)):
+                if _read(os.path.join(root, name, "type")) == "Battery":
+                    return os.path.join(root, name)
+        except OSError:
+            pass
+        return default
 
     def setup(self, api):
         self.api = api
+        self.BAT = self._find_battery(self.BAT)
         self.widgets = weakref.WeakSet()
         api.widget("battery", self.battery)
         api.widget("lock", lambda api, **p: Button(api, icon="lock", run="omarchy system lock", **p))
