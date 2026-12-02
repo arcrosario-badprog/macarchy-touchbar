@@ -342,3 +342,59 @@ background audio visualizer).
 Tested on a single machine only: MacBookPro16,2 (T2), Arch Linux, KDE Plasma 6, Wayland.
 Expect differences on other hardware. Helper scripts are in `scripts/` and are meant
 to be copied to `~/.local/bin`.
+
+## Custom button icons and shortcuts
+
+Besides the built-in icons, a button can show your own picture and launch anything you like.
+This fork uses it for two launcher buttons: one starts Spotify, the other starts a Steam game
+(The Binding of Isaac, Steam app id 250900).
+
+The logo pictures are **not** included in this repository, because they are trademarks of
+their owners. Use your own pictures.
+
+### Add your own picture
+
+1. Save a PNG in `~/.config/macarchy-touchbar/`, for example `myapp.png`
+   (roughly square, transparent background, at least 64x64 pixels).
+2. Define a button in `~/.config/macarchy-touchbar/layouts.toml` with the `image` key.
+   These are the two buttons from this fork, as they are written there:
+
+```toml
+[items.menu]
+widget = "power.guard"
+# was: icon = "apps", run = qdbus6 org.kde.kglobalaccel /component/org_kde_krunner_desktop org.kde.kglobalaccel.Component.invokeShortcut _launch
+icon = "music_note"
+image = "~/.config/macarchy-touchbar/spotify.png"
+run = "systemd-run --user --collect spotify-launcher"
+
+# Jarvis's fish (the macarchy.jarvis plugin); without it, a push-to-talk key.
+
+[items.jarvis_mic]
+widget = "power.guard"
+icon = "sentiment_very_dissatisfied"
+image = "~/.config/macarchy-touchbar/isaac.png"
+run = "systemd-run --user --collect steam steam://rungameid/250900"
+
+```
+
+3. Add the item name (here `menu`) to the `left` or `right` list of a layout.
+4. Restart the Touch Bar: `systemctl --user restart macarchy-touchbar.service`
+
+If the picture cannot be loaded, the button falls back to its `icon` (a Material Symbols
+name), so always keep an `icon` as a safety net.
+
+### Point a button somewhere else
+
+The `run` key is the command executed when the button is tapped. Change it to open
+whatever you want:
+
+| What | `run` example |
+| --- | --- |
+| Another app | `systemd-run --user --collect firefox` |
+| A website | `systemd-run --user --collect xdg-open https://example.com` |
+| A Steam game | `systemd-run --user --collect steam steam://rungameid/<app id>` |
+| Any program | `systemd-run --user --collect <command> <arguments>` |
+
+The Steam app id is the number at the end of the game's store page address.
+`systemd-run --user --collect` starts the program detached from the Touch Bar, so it keeps
+running if the Touch Bar restarts.
