@@ -331,3 +331,14 @@ the bump — `fix:` patch, `feat:` minor, `feat!:` major.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Fork notes
+
+This fork builds on the original macarchy-touchbar by Philippe Matray (MIT).
+It adds support for an Intel MacBook Pro with the T2 chip and a few modules
+(Firefox tab strip, power buttons, media controls, display and keyboard brightness,
+background audio visualizer).
+
+Tested on a single machine only: MacBookPro16,2 (T2), Arch Linux, KDE Plasma 6, Wayland.
+Expect differences on other hardware. Helper scripts are in `scripts/` and are meant
+to be copied to `~/.local/bin`.

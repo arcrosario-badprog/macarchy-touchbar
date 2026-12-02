@@ -14,3 +14,7 @@ fonts/*.codepoints
 .claude/worktrees/
 .claude/decision-events.jsonl
 .worktrees/
+*.pyc
+*.bak
+*.bak-*
+*.before-*
