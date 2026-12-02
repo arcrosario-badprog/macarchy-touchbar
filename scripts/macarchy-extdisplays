@@ -1,0 +1,8 @@
+#!/bin/sh
+# one line per external screen: <name> <brightness> <max>   (KDE PowerDevil)
+B=org.kde.ScreenBrightness
+for d in $(busctl --user get-property $B /org/kde/ScreenBrightness $B DisplaysDBusNames | sed 's/^as [0-9]* //' | tr -d '"'); do
+  p=/org/kde/ScreenBrightness/$d
+  [ "$(busctl --user get-property $B $p $B.Display IsInternal | cut -d' ' -f2)" = false ] || continue
+  echo "$d $(busctl --user get-property $B $p $B.Display Brightness | cut -d' ' -f2) $(busctl --user get-property $B $p $B.Display MaxBrightness | cut -d' ' -f2)"
+done
