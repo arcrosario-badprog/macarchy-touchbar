@@ -221,12 +221,32 @@ class DrmOutput(Output):
         log(f"DRM output {path}: mode {mode.hdisplay}x{mode.vdisplay}, pitch {pitch.value}")
         return out
 
+    @staticmethod
+    def _request_size(x1, y1, x2, y2):
+        """Bytes of the appletbdrm USB request for one clip: ALIGN16(144 + 3*w*h)."""
+        return -(-(144 + 3 * (x2 - x1) * (y2 - y1)) // 16) * 16
+
     def flush(self, rect=None):
         self.rotated(rect)
         if rect:
-            clip = _Clip(self.height - rect.bottom, rect.x, self.height - rect.y, rect.right)
+            x1, y1, x2, y2 = self.height - rect.bottom, rect.x, self.height - rect.y, rect.right
         else:
-            clip = _Clip(0, 0, self.height, self.width)
+            x1, y1, x2, y2 = 0, 0, self.height, self.width
+        # The Touch Bar never answers a bulk OUT whose length is an exact multiple of 512:
+        # appletbdrm sends with usb_bulk_msg(), so no zero-length packet ends the transfer.
+        # Widen the clip until the request size is not such a multiple (the extra columns
+        # are already in the buffer, so re-sending them changes nothing on screen).
+        for _ in range(8):
+            if self._request_size(x1, y1, x2, y2) % 512:
+                break
+            log(f"clip {x2 - x1}x{y2 - y1}: request {self._request_size(x1, y1, x2, y2)} B is a multiple of 512, widening")
+            if y2 < self.width:
+                y2 += 1
+            elif y1 > 0:
+                y1 -= 1
+            else:
+                break
+        clip = _Clip(x1, y1, x2, y2)
         self.lib.drmModeDirtyFB(self.fd, self.fb, C.byref(clip), 1)
 
     def close(self):

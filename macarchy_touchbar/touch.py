@@ -12,6 +12,7 @@ from fcntl import ioctl
 
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 ABS_MT_SLOT, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID = 0x2f, 0x35, 0x36, 0x39
+BTN_TOUCH = 0x14a
 _FMT = "llHHi"
 _SZ = struct.calcsize(_FMT)
 
@@ -41,8 +42,12 @@ def find_touch_device():
         for tok in block.split():
             if tok.startswith("event"):
                 return f"/dev/input/{tok}"
-    return None
+            if tok.startswith("Handlers="):
+                for handler in tok[len("Handlers="):].split():
+                    if handler.startswith("event"):
+                        return f"/dev/input/{handler}"
 
+    return None
 
 class TouchReader:
     def __init__(self, fd, xrange, yrange, width=2008, height=60, flip=False):
@@ -50,6 +55,7 @@ class TouchReader:
         self.xmin, self.xmax = xrange
         self.ymin, self.ymax = yrange
         self.slot = 0
+        self.active_slot = None
         self.down = False
         self.x = self.y = 0
         self.pending = None      # 'down' | 'move' | 'up' to emit at SYN
@@ -83,25 +89,44 @@ class TouchReader:
         while len(self.buf) >= _SZ:
             _sec, _usec, typ, code, val = struct.unpack(_FMT, self.buf[:_SZ])
             self.buf = self.buf[_SZ:]
+
             if typ == EV_ABS and code == ABS_MT_SLOT:
                 self.slot = val
-            elif self.slot != 0:
-                continue
+
             elif typ == EV_ABS and code == ABS_MT_TRACKING_ID:
-                if val >= 0 and not self.down:
-                    self.down, self.pending = True, "down"
-                elif val < 0 and self.down:
-                    self.down, self.pending = False, "up"
+                # Remember which slot currently carries our finger, but use
+                # BTN_TOUCH below for the actual press/release state.
+                if val >= 0 and self.active_slot is None:
+                    self.active_slot = self.slot
+
             elif typ == EV_ABS and code == ABS_MT_POSITION_X:
-                self.x = val
-                self.pending = self.pending or ("move" if self.down else None)
+                if self.active_slot is None or self.active_slot == self.slot:
+                    self.x = val
+                    if self.down:
+                        self.pending = self.pending or "move"
+
             elif typ == EV_ABS and code == ABS_MT_POSITION_Y:
-                self.y = val
-                self.pending = self.pending or ("move" if self.down else None)
+                if self.active_slot is None or self.active_slot == self.slot:
+                    self.y = val
+                    if self.down:
+                        self.pending = self.pending or "move"
+
+            elif typ == EV_KEY and code == BTN_TOUCH:
+                if val and not self.down:
+                    if self.active_slot is None:
+                        self.active_slot = self.slot
+                    self.down = True
+                    self.pending = "down"
+                elif not val and self.down:
+                    self.down = False
+                    self.pending = "up"
+                    self.active_slot = None
+
             elif typ == EV_SYN and self.pending:
                 x, y = self._scale()
                 out.append(TouchEvent(self.pending, x, y, t))
                 self.pending = None
+
         return out
 
     def read(self):
