@@ -8,7 +8,7 @@ A Python daemon that owns the MacBook Touch Bar on Linux, drawing every pixel it
 
 ## This fork: T2 MacBook, Arch Linux, KDE Plasma
 
-This is a fork of macarchy-touchbar by Philippe Matray (MIT, see [LICENSE](LICENSE)). The original targets a
+This fork is made and maintained by Rosario Maglio ([arcrosario-badprog](https://github.com/arcrosario-badprog)). It is based on macarchy-touchbar by Philippe Matray (MIT, see [LICENSE](LICENSE)). The original targets a
 MacBook Pro M2 on Asahi Linux with Hyprland and Omarchy. This fork runs on a different machine and adds
 modules. The original text below is kept, with notes where it does not apply to this fork.
 
