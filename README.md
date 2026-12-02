@@ -4,7 +4,160 @@
 
 <sub>Every frame above is the daemon's own output — `daemon --headless`, `screenshot out.png`, `touch x,y`, stitched with ffmpeg. In order: `[layouts.default]`, the same bar with a terminal focused (`copy / paste / clear`), then the media, display and system groups expanding into the left zone. The frames are not one chronological run — the default-layout frame was captured separately, with no Hyprland, which is why its clock reads a minute later than the rest.</sub>
 
-A Python daemon that owns the MacBook Touch Bar on Linux, drawing every pixel itself instead of leaning on tiny-dfr's built-in function-key strip. It reads Hyprland's focused window to switch layouts, and modules (built in or dropped in as Omarchy shell plugins) supply the widgets, groups and scenes that fill them.
+A Python daemon that owns the MacBook Touch Bar on Linux, drawing every pixel itself instead of leaning on tiny-dfr's built-in function-key strip. On Hyprland it reads the focused window to switch layouts (on other desktops, KDE for example, it runs one static layout), and modules (built in or dropped in as Omarchy shell plugins) supply the widgets, groups and scenes that fill them.
+
+## This fork: T2 MacBook, Arch Linux, KDE Plasma
+
+This is a fork of macarchy-touchbar by Philippe Matray (MIT, see [LICENSE](LICENSE)). The original targets a
+MacBook Pro M2 on Asahi Linux with Hyprland and Omarchy. This fork runs on a different machine and adds
+modules. The original text below is kept, with notes where it does not apply to this fork.
+
+### What it looks like
+
+Screenshots made with `macarchy-touchbar screenshot` on the tested machine. The Spotify and Steam
+buttons show their plain fallback icons here: the logos are not part of this repository.
+
+**The default bar**
+
+![The default bar](docs/media/t2-default.png)
+
+**Media group**: play and pause, volume, the position slider and the volume of other outputs.
+
+![The media group](docs/media/t2-media.png)
+
+**Display group**: brightness of the screen, the keyboard and the Touch Bar.
+
+![The display group](docs/media/t2-display.png)
+
+**Settings group**: restarting the Touch Bar, reboot and shutdown (both need a double tap).
+
+![The settings group](docs/media/t2-system.png)
+
+### Tested machine
+
+| | |
+| --- | --- |
+| Laptop | MacBookPro16,2 (Intel, T2 chip) |
+| System | Arch Linux, x86_64 |
+| Desktop | KDE Plasma 6, Wayland |
+| Kernel drivers in use | `appletbdrm`, `hid-appletb-kbd`, `hid-appletb-bl`, `hid-multitouch` |
+| tiny-dfr | masked (by `install.sh`) |
+
+Everything here has been run on this one machine only. Expect differences elsewhere.
+The audio visualizer is the newest part and has had the least testing.
+
+### What this fork changes
+
+- **T2 hardware.** The USB transfer to the panel is padded so its size is never a multiple of 512 bytes
+  (the T2 `appletbdrm` driver stalls otherwise), and the touch reader tracks several multitouch slots and
+  uses `BTN_TOUCH` for press and release.
+- **Battery.** The first power supply of type `Battery` is used (`BAT0` on x86 Macs), with the Apple silicon
+  name as fallback.
+- **Engine.** `core.button` takes an `image` (a picture drawn instead of icon and text). A `[theme]` table
+  in `layouts.toml` overrides colours (`accent_blue = "#0a84ff"`). A `[groups.*]` table with `full = true`
+  also replaces the right zone while it is open.
+- **`firefox` module.** `firefox.tabs` is a full-width strip of the open Firefox tabs (icon and title),
+  with a close button on each tab, a `+` for a new tab, and fast updates. It reads Firefox's session file
+  (`recovery.jsonlz4`, written about every two seconds) through `scripts/macarchy-fftabs-read`; it needs no
+  debugging flag and no extension. Switching and closing use keyboard shortcuts (Alt+1..9, Ctrl+W, Ctrl+T).
+- **`power` module.** `power.shutdown` and `power.reboot` use KDE's `org.kde.Shutdown` D-Bus service
+  (`systemctl` as fallback). `power.guard` wraps any button so that it needs a quick double tap: the first
+  tap shows a red dot that disappears after 0.6 s.
+- **`media` module.** Without `omarchy-shell` it reads the player with `playerctl`. Faint previous, play
+  and next zones sit behind the title (double tap, with the red dot). `media.seek` is a position slider,
+  `media.extvol` a volume slider for the other audio outputs (`scripts/macarchy-extsinks`).
+- **`display` module.** Sliders for the Touch Bar backlight (`display.tbbright`, `display.tbauto`), the
+  keyboard backlight (`display.keyboard`) and external screens (`display.extbright`, through KDE's
+  `org.kde.ScreenBrightness` and `scripts/macarchy-extdisplays`).
+- **Audio visualizer.** While something plays, spectrum bars rise and fall behind the whole bar
+  (`parec` on the default monitor, 32 bands, no numpy). To turn it off create the file
+  `~/.config/macarchy-touchbar/no-visualizer`.
+- **Custom button pictures and launchers.** See [Custom button icons and shortcuts](#custom-button-icons-and-shortcuts).
+
+### What does not work on KDE
+
+- **Per-app layouts.** Without Hyprland the journal says `no Hyprland (no Hyprland instance); static
+  default layout`. A `[layouts.*]` table with a `match` never switches in; the bar stays on `[layouts.default]`.
+  Use buttons and groups instead (the Firefox strip is a group you open on purpose).
+- **Omarchy buttons.** The lock, screenshot and night-light buttons call `omarchy ...`, which does not exist
+  here. They do nothing until you point their `run` somewhere else.
+
+### Button reference
+
+Every widget is named `<module>.<widget>` and used in a `left` or `right` list, directly or through an
+`[items.*]` table. The last column says what it needs to work.
+
+| Widget | What it does | Needs |
+| --- | --- | --- |
+| `core.button` | A button: runs `run`, sends `keys`, shows `icon`, `text` or an `image` | nothing |
+| `core.clock` | The clock | nothing |
+| `system.battery` | Battery percentage; a long press opens a scene with the time left | a power supply of type `Battery` |
+| `system.lock` | Lock the screen | Omarchy (`omarchy system lock`): does nothing on KDE |
+| `system.screenshot` | Take a screenshot | Omarchy (`omarchy capture screenshot`): does nothing on KDE |
+| `system.charge_limit` | Toggle a battery charge limit | `macarchy-battery-limit` (Asahi): not available on a T2 |
+| `display.brightness` | Slider for the internal screen backlight | a backlight device in `/sys/class/backlight` |
+| `display.keyboard` | Slider for the keyboard backlight | an LED named `...:white:kbd_backlight` |
+| `display.extbright` | One slider for every external screen | KDE PowerDevil and `scripts/macarchy-extdisplays` |
+| `display.tbbright` | Touch Bar backlight, dim or bright | the Touch Bar backlight device |
+| `display.tbauto` | Give the Touch Bar backlight back to automatic mode | the Touch Bar backlight device |
+| `display.auto` | Toggle automatic screen brightness | `macarchy-als` (Asahi): not available on a T2 |
+| `display.nightlight` | Toggle the night-light filter | Omarchy (`omarchy toggle nightlight`): does nothing on KDE |
+| `media.now` | Player, title and artist; faint previous / play / next zones behind the text (double tap) | `playerctl` |
+| `media.art` | Cover of the track, or the player's icon | a running MPRIS player |
+| `media.playpause` | Play and pause | `playerctl` |
+| `media.volume` | Volume slider of the default output | `pactl` |
+| `media.extvol` | Volume slider for the other audio outputs | `pactl` and `scripts/macarchy-extsinks` |
+| `media.seek` | Slider for the position in the track | `playerctl` |
+| `firefox.tabs` | Full-width strip of the open Firefox tabs, with close buttons and `+` | `scripts/macarchy-fftabs-read` |
+| `power.shutdown` | Shut the computer down (double tap) | KDE (`org.kde.Shutdown`), or `systemctl` |
+| `power.reboot` | Reboot the computer (double tap) | KDE (`org.kde.Shutdown`), or `systemctl` |
+| `power.guard` | Wraps any button so that it needs a quick double tap | nothing |
+| `claude.context` | How full the Claude Code context window is | macarchy-core's status line |
+
+### Install on Arch (x86_64)
+
+`./install.sh` works as described in [Install](#install). It does not install what the fork's modules
+call, so add:
+
+```
+sudo pacman -S --needed playerctl libpulse pipewire-pulse
+mkdir -p ~/.local/bin && install -m 755 scripts/* ~/.local/bin/
+systemctl --user restart macarchy-touchbar.service
+```
+
+`libpulse` provides `pactl` and `parec`. KDE Plasma provides the shutdown and screen-brightness D-Bus
+services.
+
+### Example: Firefox tabs and power buttons
+
+These are copied from the fork author's `layouts.toml`:
+
+```toml
+[items.fftabs_btn]
+widget = "core.button"
+icon = "tab"
+width = 130
+group = "fftabs"
+
+[groups.fftabs]
+icon = "tab"
+timeout = 0
+full = true
+items = ["firefox.tabs"]
+```
+
+```toml
+[items.reboot_pc]
+widget = "power.reboot"
+width = 130
+
+[items.shutdown_pc]
+widget = "power.shutdown"
+width = 130
+```
+
+Add `fftabs_btn` to a `left` or `right` list of a layout, and put the power items in a group
+(for example a settings group).
 
 ## Coming from tiny-dfr
 
@@ -39,7 +192,8 @@ button on the bar, this section is for you.
 
 ### What you give up
 
-Worth being clear-eyed about before you mask tiny-dfr:
+Worth being clear-eyed about before you mask tiny-dfr (these are the original author's points, written for
+Omarchy, Hyprland and Asahi; what differs in this fork is in [This fork](#this-fork-t2-macbook-arch-linux-kde-plasma)):
 
 - **It is Python, not Rust.** The runtime is `python-cairo` + `python-gobject`, and
   every redraw and every touch goes through the interpreter. It is a daemon drawing a
@@ -55,7 +209,7 @@ Worth being clear-eyed about before you mask tiny-dfr:
   a plain shell command. The coupling is confined: Hyprland lives in one module
   (`macarchy_touchbar/hypr.py`, used only by `daemon.py`) plus a single `hyprctl` call in
   `modules/display/touchbar.py`. `install.sh` has a Hyprland migration step too, and it
-  skips itself with a printed note when you have no `~/.config/hypr`.
+  skips itself with a printed note when you have no `~/.config/hypr`. On KDE Plasma this is the normal case: layouts with a `match` never switch in.
 - **It masks tiny-dfr.** Only one process can drive that CRTC, so `install.sh` runs
   `systemctl disable --now tiny-dfr` then `systemctl mask tiny-dfr`. The daemon's own
   message for a failed `drmModeSetCrtc` says as much: `SetCrtc failed (is tiny-dfr still
@@ -63,12 +217,10 @@ Worth being clear-eyed about before you mask tiny-dfr:
 - **The shipped layout is wired for Omarchy.** Most buttons in `config/layouts.toml`
   shell out to `omarchy …`, `macarchy-als` or `macarchy-battery-limit`. They are only
   `run = "…"` strings and the engine does not care what you point them at — but out of
-  the box on a non-Omarchy system, several of them will do nothing.
-- **It is very new, and it has exactly one test machine.** The first commit in this
-  repository is dated 2026-09-02. Everything has been calibrated against a single
-  MacBook Pro (13-inch, M2, 2022) running Asahi Linux — the buffer stride, the pill
-  geometry, the `MTP keyboard` name the Fn watcher looks for. tiny-dfr has years of
-  other people's hardware behind it; this has days and one laptop.
+  the box on a non-Omarchy system, several of them will do nothing. On KDE that is the lock, screenshot and night-light buttons.
+- **It is very new, and each version has one test machine.** The original was calibrated against a single
+  MacBook Pro (13-inch, M2, 2022) running Asahi Linux. This fork was run on a MacBookPro16,2 (T2) with Arch
+  Linux and KDE Plasma 6. Neither has other people's hardware behind it the way tiny-dfr does.
 - **It runs in your session, not as root.** `install.sh` adds you to `video` for the
   DRM card and installs a udev rule for `/dev/uinput`, then runs the daemon as a systemd
   *user* unit. That is a different trust model from a root system service — arguably
@@ -309,10 +461,10 @@ Stop the daemon first (`systemctl --user stop macarchy-touchbar.service`) — th
 
 ## Known deviations from the spec (lot 3)
 
-Lot 3 is the `media` module: `media.now` and `media.art` sit on the default bar (Now Playing, with the cover or the player's app icon), and the media group holds `media.playpause` and a `media.volume` slider you can slide straight into from the group button. Now Playing is read from `omarchy-shell media status` — the shell's own MPRIS client, which already picks the active player — pushed by a `busctl --user monitor` doorbell; the volume is polled with `pactl`, but only while the group is open. `playerctl` and `cava` are deliberately **not** dependencies.
+Lot 3 is the `media` module: `media.now` and `media.art` sit on the default bar (Now Playing, with the cover or the player's app icon), and the media group holds `media.playpause` and a `media.volume` slider you can slide straight into from the group button. Now Playing is read from `omarchy-shell media status` — the shell's own MPRIS client, which already picks the active player — pushed by a `busctl --user monitor` doorbell; the volume is polled with `pactl`, but only while the group is open. `playerctl` and `cava` are deliberately **not** dependencies. (This fork does use `playerctl` when `omarchy-shell` is missing, and its own visualizer reads the sound with `parec`.)
 
 - **The auto-popping volume/brightness HUD scene was not built.** The only keyboard `/proc/bus/input/devices` lists on this machine is `Apple MTP keyboard`: Mac14,7 has no physical volume or brightness keys (the F-row *is* the Touch Bar), so the spec's trigger "while those keys are pressed" has no source. `Bar.current_layout()` returns `scenes.top().layout`, so a priority-20 scene replaces the whole bar and covers the very slider it was fired from; and `omarchy-audio-output-volume` already ends in `omarchy-osd -i volume-high -p N`, so it would be a second copy of a display that exists. The trigger to add it is an external keyboard with a real media row, and it is then a `pactl subscribe` doorbell plus `api.show_scene`, with this module's volume `Slider` as the scene body. `[settings] hud` stays inert, exactly as it is today.
-- **The spectrum analyser was not built.** `cava` is not installed here, it needs a continuous FFT process and a 30 fps full-width repaint of a 2008×60 buffer against a daemon whose `activity.py` and `backlight.py` exist to *stop* drawing. `Meter.set_bands` already takes the data, so add it gated on the media group being open and the backlight awake.
+- **The spectrum analyser was not built** (upstream; this fork adds a different one, drawn behind the whole bar, see [This fork](#this-fork-t2-macbook-arch-linux-kde-plasma)). `cava` is not installed here, it needs a continuous FFT process and a 30 fps full-width repaint of a 2008×60 buffer against a daemon whose `activity.py` and `backlight.py` exist to *stop* drawing. `Meter.set_bands` already takes the data, so add it gated on the media group being open and the backlight awake.
 - **No draggable timeline.** The `Scrubber` widget is lot 4, and MPRIS never signals `Position` — reading it means a subprocess a second for as long as anything plays.
 - **The title does not scroll and `prev`/`next` never grey out.** `Painter.text` ellipsizes by default; a marquee would be a permanent 30 fps invalidation of the widest widget on the bar. `canGoNext` / `canGoPrevious` are in the status JSON, but `Button` has no disabled state — that lands with the first engine-side one, not before.
 - **Upgrading:** `install.sh` never overwrites an existing `~/.config/macarchy-touchbar/layouts.toml`, so the media group, `slide_into = "media.volume"` and the `media.art` / `media.now` entries in the `left` rows have to be copied across by hand from `config/layouts.toml`.
@@ -331,17 +483,6 @@ the bump — `fix:` patch, `feat:` minor, `feat!:` major.
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
-## Fork notes
-
-This fork builds on the original macarchy-touchbar by Philippe Matray (MIT).
-It adds support for an Intel MacBook Pro with the T2 chip and a few modules
-(Firefox tab strip, power buttons, media controls, display and keyboard brightness,
-background audio visualizer).
-
-Tested on a single machine only: MacBookPro16,2 (T2), Arch Linux, KDE Plasma 6, Wayland.
-Expect differences on other hardware. Helper scripts are in `scripts/` and are meant
-to be copied to `~/.local/bin`.
 
 ## Custom button icons and shortcuts
 
