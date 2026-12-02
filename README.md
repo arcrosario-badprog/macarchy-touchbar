@@ -362,23 +362,23 @@ their owners. Use your own pictures.
 ```toml
 [items.menu]
 widget = "power.guard"
-# was: icon = "apps", run = qdbus6 org.kde.kglobalaccel /component/org_kde_krunner_desktop org.kde.kglobalaccel.Component.invokeShortcut _launch
 icon = "music_note"
-image = "~/.config/macarchy-touchbar/spotify.png"
+image = "/home/YOU/.config/macarchy-touchbar/spotify.png"
 run = "systemd-run --user --collect spotify-launcher"
-
-# Jarvis's fish (the macarchy.jarvis plugin); without it, a push-to-talk key.
 
 [items.jarvis_mic]
 widget = "power.guard"
 icon = "sentiment_very_dissatisfied"
-image = "~/.config/macarchy-touchbar/isaac.png"
+image = "/home/YOU/.config/macarchy-touchbar/isaac.png"
 run = "systemd-run --user --collect steam steam://rungameid/250900"
-
 ```
 
 3. Add the item name (here `menu`) to the `left` or `right` list of a layout.
 4. Restart the Touch Bar: `systemctl --user restart macarchy-touchbar.service`
+
+Write the `image` value as a full path (replace `YOU` with your user name).
+
+In these examples `widget = "power.guard"` makes the button need a quick double tap: the first tap shows a red dot that disappears after 0.6 seconds, so a launcher cannot be started by accident. For a normal single-tap button use `widget = "core.button"`.
 
 If the picture cannot be loaded, the button falls back to its `icon` (a Material Symbols
 name), so always keep an `icon` as a safety net.
