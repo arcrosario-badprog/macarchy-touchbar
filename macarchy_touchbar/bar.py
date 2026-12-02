@@ -62,7 +62,7 @@ class Bar:
             self.base_name = name
             self.base = self.resolver.layout(cls, title)
             if self.open_group_name and self._group_layout:
-                self._group_layout = Layout(self._group_layout.left, self.base.right)
+                self._group_layout = Layout(self._group_layout.left, self._group_right(self.open_group_name))
             self.invalidate(None)
         self._layout_now()
 
@@ -119,10 +119,16 @@ class Bar:
         if name not in self.config.groups:
             return
         self.open_group_name = name
-        self._group_layout = Layout(self.resolver.group_row(name), self.base.right)
+        self._group_layout = Layout(self.resolver.group_row(name), self._group_right(name))
         self._group_last_touch = self.now()
         self.invalidate(None)
         self._layout_now()
+
+    def _group_right(self, name):
+        """Right zone while a group is open: empty for a full-width group, else the normal one."""
+        from .layout import Row
+        g = self.config.groups.get(name)
+        return Row([]) if (g is not None and getattr(g, 'full', False)) else self.base.right
 
     def close_group(self):
         if self.open_group_name:
@@ -154,6 +160,8 @@ class Bar:
 
     def tick(self):
         now = self.now()
+        if not hasattr(self, "viz"):
+            self._viz_init()
         if self.scenes.tick(now):
             self.invalidate(None)
         if self.open_group_name:
@@ -188,6 +196,12 @@ class Bar:
         cr.clip()
         cr.set_source_rgb(*Theme.BG)
         cr.paint()
+        viz = getattr(self, "viz", None)
+        if viz:
+            try:
+                viz.draw(cr, self.output.width, self.output.height)
+            except Exception as e:
+                log("visualizer draw failed:", repr(e))
         for w in self.current_layout().widgets():
             if w.rect and w.rect.w and (w.rect.x < rect.right and rect.x < w.rect.right):
                 cr.save()
@@ -198,6 +212,16 @@ class Bar:
                 finally:
                     cr.restore()
         self.output.flush(rect)
+
+    def _viz_init(self):
+        self.viz = None
+        try:
+            import os
+            from .visualizer import Visualizer, FLAG
+            if not os.path.exists(FLAG):
+                self.viz = Visualizer(self.loop, self.invalidate)
+        except Exception as e:
+            log("visualizer disabled:", repr(e))
 
     def screenshot(self, path):
         if self._dirty:
