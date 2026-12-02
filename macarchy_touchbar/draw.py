@@ -51,6 +51,26 @@ class Theme:
     ICON_FONT = "Material Symbols Rounded"
 
 
+_THEME_DEFAULTS = {k: v for k, v in vars(Theme).items() if k.isupper() and isinstance(v, tuple)}
+
+
+def apply_theme(overrides):
+    """Reset the colours to the built-in ones, then apply the [theme] entries ("#rrggbb")."""
+    for key, value in _THEME_DEFAULTS.items():
+        setattr(Theme, key, value)
+    for key, value in (overrides or {}).items():
+        key = str(key).upper()
+        if key not in _THEME_DEFAULTS:
+            continue
+        s = str(value).lstrip("#")
+        try:
+            rgb = tuple(int(s[i:i + 2], 16) / 255 for i in (0, 2, 4)) if len(s) == 6 else None
+        except ValueError:
+            rgb = None
+        if rgb:
+            setattr(Theme, key, rgb)
+
+
 _codepoints = None
 
 

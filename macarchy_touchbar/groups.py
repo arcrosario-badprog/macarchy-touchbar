@@ -3,9 +3,10 @@ from .widgets import Button
 
 
 class Group:
-    def __init__(self, name, icon=None, items=(), slide_into=None, timeout=15, text=None):
+    def __init__(self, name, icon=None, items=(), slide_into=None, timeout=15, text=None, full=False):
         self.name, self.icon, self.text = name, icon, text
         self.items, self.slide_into, self.timeout = list(items), slide_into, float(timeout)
+        self.full = bool(full)          # True: the open group also replaces the right zone
 
 
 class GroupButton(Button):

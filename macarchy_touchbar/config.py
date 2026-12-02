@@ -4,6 +4,7 @@ import tomllib
 
 from .groups import Group, GroupButton
 from .layout import Layout, Row
+from .draw import apply_theme
 from .widgets import BrokenWidget
 
 DEFAULTS = {"dim_after": 60, "off_after": 300, "group_timeout": 15, "hud": True, "touch_flip": False,
@@ -13,6 +14,7 @@ DEFAULTS = {"dim_after": 60, "off_after": 300, "group_timeout": 15, "hud": True,
 class Config:
     def __init__(self, data):
         self.settings = {**DEFAULTS, **data.get("settings", {})}
+        apply_theme(data.get("theme", {}))
         self.items = {}
         for name, item in data.get("items", {}).items():
             if "widget" not in item:
@@ -21,7 +23,7 @@ class Config:
         self.groups = {}
         for name, g in data.get("groups", {}).items():
             self.groups[name] = Group(name, icon=g.get("icon"), text=g.get("text"), items=g.get("items", []),
-                                      slide_into=g.get("slide_into"),
+                                      slide_into=g.get("slide_into"), full=bool(g.get("full", False)),
                                       timeout=g.get("timeout", self.settings["group_timeout"]))
         layouts = data.get("layouts", {})
         self.fn = layouts.get("fn", {}).get("buttons") if "fn" in layouts else None

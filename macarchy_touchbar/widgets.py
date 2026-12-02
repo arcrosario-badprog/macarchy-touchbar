@@ -50,6 +50,7 @@ class Button(Widget):
         self.close = bool(p.get("close", False))
         self.active = bool(p.get("active", False))
         self.badge = p.get("badge")
+        self.image = p.get("image")         # path of a picture drawn instead of icon and text
         self.tint = p.get("tint")
         self.width = p.get("width")
         self.icon_size = int(p.get("icon_size", Theme.ICON))
@@ -72,7 +73,9 @@ class Button(Widget):
         color = Theme.PILL_PRESSED if self.pressed else (accent if self.active else Theme.PILL)
         painter.pill(cr, r, color)
         cx = r.x + r.w / 2
-        if self.icon and self.text:
+        if self.image and painter.image(cr, self.image, Rect(r.x + 4, r.y + 2, r.w - 8, r.h - 4), radius=8):
+            pass                            # a picture replaces icon and text; if it cannot load, fall through
+        elif self.icon and self.text:
             painter.icon(cr, self.icon, r.x + 30, r.y + r.h / 2, size=self.icon_size, fill=1.0 if self.active else 0.0,
                          tint=(self.tint if (self.tint and not self.active) else Theme.FG))
             painter.text(cr, self.text, Rect(r.x + 52, r.y, r.w - 60, r.h), align="left")
